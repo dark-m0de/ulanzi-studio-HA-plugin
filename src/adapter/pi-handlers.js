@@ -40,7 +40,9 @@ export function registerPiHandlers(app) {
     const settings = { haUrl: url, haToken: token };
     app.ud.setGlobalSettings(settings);
     app.applyGlobalSettings(settings);
-    return { saved: true };
+    // haUrl (normalised, never the token): the PI stores the credentials itself as well, because
+    // Ulanzi Studio on Windows may not keep global settings sent by the main service.
+    return { saved: true, haUrl: url };
   });
 
   piBridge.register('entities.list', ({ domains, query, limit, controllable } = {}) => {

@@ -35,6 +35,38 @@ test('connect uses the plugin UUID and onConnected requests global settings', as
   assert.equal(ud.callsOf('getGlobalSettings').length, 1);
 });
 
+test('global settings are requested once more if none arrive within 5 s', async () => {
+  const { ud, clock } = await setup();
+  ud.emit('connected', {});
+  clock.tick(4999);
+  assert.equal(ud.callsOf('getGlobalSettings').length, 1);
+  clock.tick(1);
+  assert.equal(ud.callsOf('getGlobalSettings').length, 2);
+  clock.tick(60_000);
+  assert.equal(ud.callsOf('getGlobalSettings').length, 2);
+});
+
+test('no second request when global settings arrive in time; the log never shows the values', async () => {
+  const { ud, clock } = await setup();
+  ud.emit('connected', {});
+  ud.emit('didReceiveGlobalSettings', { settings: { haUrl: 'http://127.0.0.1:1', haToken: 'secret-token-123' } });
+  clock.tick(10_000);
+  assert.equal(ud.callsOf('getGlobalSettings').length, 1);
+  const log = JSON.stringify(ud.callsOf('logMessage').map((c) => c.args));
+  assert.match(log, /global settings received \(field: settings, url: set, token: set\)/);
+  assert.doesNotMatch(log, /secret-token-123|127\.0\.0\.1:1/);
+});
+
+for (const field of ['payload', 'param']) {
+  test(`global settings delivered in "${field}" configure the HA client`, async () => {
+    const { ud, server, app } = await setup();
+    ud.emit('didReceiveGlobalSettings', { [field]: { haUrl: server.url, haToken: 'valid-token' } });
+    await waitFor(() => app.client.status === 'connected', { message: 'connected' });
+    const log = JSON.stringify(ud.callsOf('logMessage').map((c) => c.args));
+    assert.match(log, new RegExp(`field: ${field}, url: set, token: set`));
+  });
+}
+
 test('global settings configure and connect the HA client', async () => {
   const { ud, server, app } = await setup();
   ud.emit('didReceiveGlobalSettings', { settings: { haUrl: server.url, haToken: 'valid-token' } });
