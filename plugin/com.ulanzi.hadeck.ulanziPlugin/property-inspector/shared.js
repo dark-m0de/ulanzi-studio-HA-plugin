@@ -133,6 +133,26 @@
 
     const credentials = () => ({ haUrl: url.value.trim(), haToken: token.value ? token.value.trim() : null });
 
+    /**
+     * Saves through the main service, then stores the same credentials from the PI as well.
+     * Ulanzi Studio on Windows may not keep global settings sent by the main service (whose
+     * messages carry no key/actionid); the PI's own setGlobalSettings always carries them.
+     * Without a newly entered token the PI does not know the stored one, so it only stores
+     * credentials that include a token (a partial save would erase it).
+     */
+    function save(creds) {
+      return request('connection.save', creds).then((res) => {
+        if (creds.haToken && typeof $UD.setGlobalSettings === 'function') {
+          try {
+            $UD.setGlobalSettings({ haUrl: (res && res.haUrl) || creds.haUrl, haToken: creds.haToken });
+          } catch (e) {
+            // The main service has already saved and applied the credentials.
+          }
+        }
+        return res;
+      });
+    }
+
     function saved(message) {
       token.value = '';
       token.placeholder = t('pi.connection.tokenStored');
@@ -145,7 +165,7 @@
       show('info', t('pi.connection.testing'));
       const creds = credentials();
       request('connection.test', creds, 15000)
-        .then((result) => request('connection.save', creds).then(() => saved(t('pi.connection.ok', { count: result.entityCount }))))
+        .then((result) => save(creds).then(() => saved(t('pi.connection.ok', { count: result.entityCount }))))
         .catch((err) => {
           const key = (err && err.key) || 'error.unreachable';
           show('error', t(key));
@@ -154,7 +174,7 @@
     });
 
     saveAnywayBtn.addEventListener('click', () => {
-      request('connection.save', credentials())
+      save(credentials())
         .then(() => saved(t('pi.connection.savedOffline')))
         .catch((err) => show('error', t((err && err.key) || 'error.internal')));
     });

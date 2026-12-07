@@ -113,6 +113,7 @@ export function createApp({ ud, createSocket, clock = defaultClock, locales, lan
       return () => inputListeners.delete(fn);
     },
     dispose() {
+      clock.clearTimeout(globalSettingsTimer);
       for (const { instance } of registry.values()) safeCall(instance, 'dispose');
       registry.clear();
       client.dispose();
@@ -158,11 +159,29 @@ export function createApp({ ud, createSocket, clock = defaultClock, locales, lan
 
   // --- Studio events ---------------------------------------------------------------------
 
+  // Global settings may not come back on every platform (Windows report, 0.4.1-beta): log what
+  // arrives (never the values) and ask once more if nothing arrived.
+  const GLOBAL_SETTINGS_RETRY_MS = 5000;
+  let globalSettingsReceived = false;
+  let globalSettingsTimer = null;
   ud.onConnected(() => {
     logger.info('connected to Ulanzi Studio');
     ud.getGlobalSettings();
+    clock.clearTimeout(globalSettingsTimer);
+    globalSettingsTimer = clock.setTimeout(() => {
+      globalSettingsTimer = null;
+      if (globalSettingsReceived) return;
+      logger.warn('no global settings from Ulanzi Studio yet, requesting again');
+      ud.getGlobalSettings();
+    }, GLOBAL_SETTINGS_RETRY_MS);
   });
-  ud.onDidReceiveGlobalSettings((message) => app.applyGlobalSettings(message?.settings ?? message?.param ?? {}));
+  ud.onDidReceiveGlobalSettings((message) => {
+    const settings = message?.settings ?? message?.param ?? {};
+    globalSettingsReceived = true;
+    const fields = message?.settings ? 'settings' : message?.param ? 'param' : 'none';
+    logger.info(`global settings received (field: ${fields}, url: ${settings?.haUrl ? 'set' : 'missing'}, token: ${settings?.haToken ? 'set' : 'missing'})`);
+    app.applyGlobalSettings(settings);
+  });
 
   ud.onAdd((message) => {
     if (registry.has(message.context)) updateSettings(message, message.param);

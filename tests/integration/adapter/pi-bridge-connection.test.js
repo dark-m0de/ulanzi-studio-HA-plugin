@@ -46,7 +46,8 @@ test('connection.test does not disturb the main connection', async () => {
 test('connection.save stores credentials via setGlobalSettings and connects', async () => {
   h = await createHarness({ connect: false });
   const reply = await h.piRequest('connection.save', { haUrl: `${h.server.url}/`, haToken: TOKEN });
-  assert.deepEqual(reply.payload, { saved: true });
+  // haUrl lets the PI store the credentials itself as well (Windows workaround); never the token.
+  assert.deepEqual(reply.payload, { saved: true, haUrl: h.server.url });
   assert.deepEqual(h.ud.lastCall('setGlobalSettings').args[0], { haUrl: h.server.url, haToken: TOKEN });
   await waitFor(() => h.app.client.status === 'connected', { message: 'connected after save' });
 });
