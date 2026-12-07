@@ -57,7 +57,7 @@ test('an error result shows an alert and logs a warning; success flashes OK', as
   h.server.failNextCall('not_found', 'Service not found');
   run();
   await waitFor(() => h.ud.callsOf('showAlert', ctx).length === 1, { message: 'alert' });
-  const warn = h.ud.callsOf('logMessage').find((c) => c.args[1] === 'warn');
+  const warn = h.ud.callsOf('logMessage').find((c) => c.args[1] === 'warn' && !String(c.args[0]).includes('global settings received'));
   assert.match(warn.args[0], /light\.turn_on/);
   assert.doesNotMatch(warn.args[0], /light\.desk/);
 });

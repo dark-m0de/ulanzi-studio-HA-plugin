@@ -35,15 +35,60 @@ test('connect uses the plugin UUID and onConnected requests global settings', as
   assert.equal(ud.callsOf('getGlobalSettings').length, 1);
 });
 
-test('global settings are requested once more if none arrive within 5 s', async () => {
-  const { ud, clock } = await setup();
+test('without actions, global settings are requested again after 5 s and loading ends after 15 s', async () => {
+  const { ud, clock, app } = await setup();
   ud.emit('connected', {});
+  assert.equal(app.connectionStatus, 'connecting');
   clock.tick(4999);
   assert.equal(ud.callsOf('getGlobalSettings').length, 1);
   clock.tick(1);
   assert.equal(ud.callsOf('getGlobalSettings').length, 2);
+  clock.tick(9999);
+  assert.equal(app.connectionStatus, 'connecting');
+  clock.tick(1);
+  assert.equal(app.connectionStatus, 'unconfigured');
+  const log = JSON.stringify(ud.callsOf('logMessage').map((c) => c.args));
+  assert.match(log, /no global settings received from Ulanzi Studio/);
   clock.tick(60_000);
   assert.equal(ud.callsOf('getGlobalSettings').length, 2);
+});
+
+test('the first added action requests global settings with its context right away', async () => {
+  const actionTypes = { toggle: () => ({}) };
+  const { ud, clock } = await setup({ actionTypes });
+  ud.emit('connected', {});
+  const context = ud.emitAction('add', 'toggle', { key: '0_0', param: {} });
+  ud.emitAction('add', 'toggle', { key: '1_0', param: {} });
+  const calls = ud.callsOf('getGlobalSettings');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].args[0], undefined);
+  assert.equal(calls[1].args[0], context);
+  // The 5 s retry repeats both requests.
+  clock.tick(5000);
+  assert.deepEqual(ud.callsOf('getGlobalSettings').slice(2).map((c) => c.args[0]), [undefined, context]);
+});
+
+test('with a Studio that only answers context requests, settings arrive without waiting', async () => {
+  const actionTypes = { toggle: () => ({}) };
+  const { ud, clock, app, server } = await setup({ actionTypes });
+  ud.simulateGlobalSettingsStore({ haUrl: server.url, haToken: 'valid-token' });
+  ud.emit('connected', {});
+  ud.emitAction('add', 'toggle', { key: '0_0', param: {} });
+  await waitFor(() => app.client.status === 'connected', { message: 'connected without retry' });
+  clock.tick(60_000);
+  assert.equal(ud.callsOf('getGlobalSettings').length, 2);
+  const warns = ud.callsOf('logMessage').filter((c) => c.args[1] === 'warn').map((c) => c.args[0]);
+  assert.ok(!warns.some((w) => /no global settings/.test(w)));
+});
+
+test('loading ends and the status is pushed when settings without a URL arrive', async () => {
+  const { ud, app } = await setup();
+  const statuses = [];
+  app.onStatus((s) => statuses.push(s));
+  ud.emit('connected', {});
+  ud.emit('didReceiveGlobalSettings', { settings: {} });
+  assert.equal(app.connectionStatus, 'unconfigured');
+  assert.ok(statuses.includes('unconfigured'));
 });
 
 test('no second request when global settings arrive in time; the log never shows the values', async () => {
@@ -55,6 +100,9 @@ test('no second request when global settings arrive in time; the log never shows
   const log = JSON.stringify(ud.callsOf('logMessage').map((c) => c.args));
   assert.match(log, /global settings received \(field: settings, url: set, token: set\)/);
   assert.doesNotMatch(log, /secret-token-123|127\.0\.0\.1:1/);
+  // Warning level: Ulanzi Studio drops info lines from its log file.
+  const received = ud.callsOf('logMessage').find((c) => String(c.args[0]).includes('global settings received'));
+  assert.equal(received.args[1], 'warn');
 });
 
 for (const field of ['payload', 'param']) {

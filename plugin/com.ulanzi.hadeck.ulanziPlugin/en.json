@@ -38,6 +38,7 @@
     "pi.connection.testing": "Testing connection…",
     "pi.connection.ok": "Connected – {count} entities. Saved.",
     "pi.connection.savedOffline": "Saved. The plugin connects as soon as Home Assistant is reachable.",
+    "pi.connection.notConfirmed": "Ulanzi Studio did not confirm saving. The connection works until Studio restarts.",
     "pi.connection.iconsUnavailable": "Home Assistant icons are not available (HA 2024.2 or newer required). Built-in icons are used.",
     "pi.heading.key": "Key",
     "status.connection.unconfigured": "Not configured",

@@ -18,7 +18,7 @@ function press(key = '0_0') {
   h.ud.emitAction('dialup', 'dial', { key });
 }
 const calls = () => h.server.messages('call_service');
-const warnLogs = () => h.ud.callsOf('logMessage').filter((c) => c.args[1] === 'warn');
+const warnLogs = () => h.ud.callsOf('logMessage').filter((c) => c.args[1] === 'warn' && !String(c.args[0]).includes('global settings received'));
 
 // --- Foundational (T005) -------------------------------------------------------------------
 

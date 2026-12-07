@@ -34,6 +34,8 @@ const en = {
 export async function createHarness({ actionTypes = ACTION_TYPES, connect = true, language = 'en', debug = false } = {}) {
   const server = await startFakeHA({ token: TOKEN });
   const ud = new FakeUD({ language });
+  // Saves read the connection back; the fake Studio answers like Studio on Windows.
+  ud.simulateGlobalSettingsStore();
   const clock = createManualClock();
   const app = createApp({
     ud,

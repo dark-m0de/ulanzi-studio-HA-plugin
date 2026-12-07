@@ -38,6 +38,7 @@
     "pi.connection.testing": "Verbindung wird getestet…",
     "pi.connection.ok": "Verbunden – {count} Entitäten. Gespeichert.",
     "pi.connection.savedOffline": "Gespeichert. Das Plugin verbindet sich, sobald Home Assistant erreichbar ist.",
+    "pi.connection.notConfirmed": "Ulanzi Studio hat das Speichern nicht bestätigt. Die Verbindung funktioniert bis zum Neustart von Studio.",
     "pi.connection.iconsUnavailable": "Home-Assistant-Icons nicht verfügbar (HA 2024.2 oder neuer nötig). Es werden eingebaute Icons verwendet.",
     "pi.heading.key": "Taste",
     "status.connection.unconfigured": "Nicht eingerichtet",

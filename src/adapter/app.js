@@ -113,7 +113,8 @@ export function createApp({ ud, createSocket, clock = defaultClock, locales, lan
       return () => inputListeners.delete(fn);
     },
     dispose() {
-      clock.clearTimeout(globalSettingsTimer);
+      clearGlobalSettingsTimers();
+      for (const waiter of [...globalSettingsWaiters]) waiter.resolve(false);
       for (const { instance } of registry.values()) safeCall(instance, 'dispose');
       registry.clear();
       client.dispose();
@@ -159,32 +160,117 @@ export function createApp({ ud, createSocket, clock = defaultClock, locales, lan
 
   // --- Studio events ---------------------------------------------------------------------
 
-  // Global settings may not come back on every platform (Windows report, 0.4.1-beta): log what
-  // arrives (never the values) and ask once more if nothing arrived.
+  // Loading the connection (global settings). Ulanzi Studio on Windows ignores requests from the
+  // main service, whose messages carry no key/actionid, but answers at once when the request
+  // carries an action's context (beta tester log, 2026-12-07). So, until settings arrive:
+  //   - on connect: request as the main service (works on macOS);
+  //   - on the first `add` (Studio sends one per key at startup): request with that context;
+  //   - when a PI asks for the status: request with the PI's context;
+  //   - after 5 s: warn and repeat both; after 15 s: give up loading (status "unconfigured").
+  // While loading, the PI shows "connecting" instead of "not configured". Logged as warnings
+  // because Studio only keeps warnings and errors; never the values.
   const GLOBAL_SETTINGS_RETRY_MS = 5000;
+  const GLOBAL_SETTINGS_GIVE_UP_MS = 15000;
   let globalSettingsReceived = false;
-  let globalSettingsTimer = null;
+  let globalSettingsLoading = false;
+  let studioConnected = false;
+  /** @type {any[]} */
+  let globalSettingsTimers = [];
+  /** @type {string | null} */
+  let firstActionContext = null;
+  /** Pending read-backs after a save, see waitForGlobalSettings. */
+  const globalSettingsWaiters = new Set();
+
+  function clearGlobalSettingsTimers() {
+    for (const id of globalSettingsTimers) clock.clearTimeout(id);
+    globalSettingsTimers = [];
+  }
+
+  function endGlobalSettingsLoading() {
+    if (!globalSettingsLoading) return;
+    globalSettingsLoading = false;
+    clearGlobalSettingsTimers();
+    // The PI shows "connecting" while loading; tell it the status now that loading is over.
+    for (const fn of statusListeners) {
+      try {
+        fn(client.status);
+      } catch (err) {
+        logger.error(`status listener failed: ${err?.stack ?? err}`);
+      }
+    }
+  }
+
+  /** Requests global settings, with an action/PI context if given, unless they already arrived. */
+  app.requestGlobalSettings = (context) => {
+    if (globalSettingsReceived || !studioConnected) return false;
+    if (context) ud.getGlobalSettings(context);
+    else ud.getGlobalSettings();
+    return true;
+  };
+
+  /**
+   * Resolves true as soon as Studio delivers global settings matching `predicate`, false after
+   * `timeoutMs`. Used to read the connection back after saving it.
+   */
+  app.waitForGlobalSettings = (predicate, timeoutMs) =>
+    new Promise((resolve) => {
+      const waiter = {
+        predicate,
+        resolve: (value) => {
+          clock.clearTimeout(waiter.timer);
+          globalSettingsWaiters.delete(waiter);
+          resolve(value);
+        },
+        timer: clock.setTimeout(() => waiter.resolve(false), timeoutMs),
+      };
+      globalSettingsWaiters.add(waiter);
+    });
+
+  /** Status for the PI: "connecting" while the connection is still being loaded from Studio. */
+  Object.defineProperty(app, 'connectionStatus', {
+    get: () => (globalSettingsLoading && client.status === 'unconfigured' ? 'connecting' : client.status),
+  });
+
   ud.onConnected(() => {
     logger.info('connected to Ulanzi Studio');
+    studioConnected = true;
+    clearGlobalSettingsTimers();
     ud.getGlobalSettings();
-    clock.clearTimeout(globalSettingsTimer);
-    globalSettingsTimer = clock.setTimeout(() => {
-      globalSettingsTimer = null;
-      if (globalSettingsReceived) return;
-      logger.warn('no global settings from Ulanzi Studio yet, requesting again');
-      ud.getGlobalSettings();
-    }, GLOBAL_SETTINGS_RETRY_MS);
+    if (globalSettingsReceived) return;
+    if (firstActionContext) ud.getGlobalSettings(firstActionContext);
+    globalSettingsLoading = true;
+    globalSettingsTimers.push(
+      clock.setTimeout(() => {
+        if (globalSettingsReceived) return;
+        logger.warn('no global settings from Ulanzi Studio yet, requesting again');
+        app.requestGlobalSettings();
+        if (firstActionContext) app.requestGlobalSettings(firstActionContext);
+      }, GLOBAL_SETTINGS_RETRY_MS),
+      clock.setTimeout(() => {
+        if (globalSettingsReceived) return;
+        logger.warn('no global settings received from Ulanzi Studio; the connection is not configured');
+        endGlobalSettingsLoading();
+      }, GLOBAL_SETTINGS_GIVE_UP_MS),
+    );
   });
   ud.onDidReceiveGlobalSettings((message) => {
     // The SDK does not document the field; other Ulanzi plugins read `payload` or `param`.
     const field = ['settings', 'payload', 'param'].find((name) => message?.[name] && typeof message[name] === 'object') ?? 'none';
     const settings = field === 'none' ? {} : message[field];
+    const first = !globalSettingsReceived;
     globalSettingsReceived = true;
-    logger.info(`global settings received (field: ${field}, url: ${settings?.haUrl ? 'set' : 'missing'}, token: ${settings?.haToken ? 'set' : 'missing'})`);
+    // Warning level during the beta so the line shows up in Studio's log (only on first receipt).
+    if (first) logger.warn(`global settings received (field: ${field}, url: ${settings?.haUrl ? 'set' : 'missing'}, token: ${settings?.haToken ? 'set' : 'missing'})`);
     app.applyGlobalSettings(settings);
+    for (const waiter of [...globalSettingsWaiters]) if (waiter.predicate(settings)) waiter.resolve(true);
+    endGlobalSettingsLoading();
   });
 
   ud.onAdd((message) => {
+    if (!firstActionContext && message?.context) {
+      firstActionContext = message.context;
+      app.requestGlobalSettings(firstActionContext);
+    }
     if (registry.has(message.context)) updateSettings(message, message.param);
     else create(message, message.param);
   });
