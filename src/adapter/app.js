@@ -176,10 +176,11 @@ export function createApp({ ud, createSocket, clock = defaultClock, locales, lan
     }, GLOBAL_SETTINGS_RETRY_MS);
   });
   ud.onDidReceiveGlobalSettings((message) => {
-    const settings = message?.settings ?? message?.param ?? {};
+    // The SDK does not document the field; other Ulanzi plugins read `payload` or `param`.
+    const field = ['settings', 'payload', 'param'].find((name) => message?.[name] && typeof message[name] === 'object') ?? 'none';
+    const settings = field === 'none' ? {} : message[field];
     globalSettingsReceived = true;
-    const fields = message?.settings ? 'settings' : message?.param ? 'param' : 'none';
-    logger.info(`global settings received (field: ${fields}, url: ${settings?.haUrl ? 'set' : 'missing'}, token: ${settings?.haToken ? 'set' : 'missing'})`);
+    logger.info(`global settings received (field: ${field}, url: ${settings?.haUrl ? 'set' : 'missing'}, token: ${settings?.haToken ? 'set' : 'missing'})`);
     app.applyGlobalSettings(settings);
   });
 
