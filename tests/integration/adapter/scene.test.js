@@ -57,7 +57,7 @@ test('an error shows an alert and logs a warning', async () => {
   h.server.failNextCall();
   run();
   await waitFor(() => h.ud.callsOf('showAlert', ctx).length === 1, { message: 'alert' });
-  assert.ok(h.ud.callsOf('logMessage').some((c) => c.args[1] === 'warn'));
+  assert.ok(h.ud.callsOf('logMessage').some((c) => c.args[1] === 'warn' && !String(c.args[0]).includes('global settings received')));
   assert.doesNotMatch(icon(ctx), />OK</);
 });
 

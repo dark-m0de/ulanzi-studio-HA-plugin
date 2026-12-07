@@ -159,11 +159,28 @@ export function createApp({ ud, createSocket, clock = defaultClock, locales, lan
 
   // --- Studio events ---------------------------------------------------------------------
 
-  // Global settings may not come back on every platform (Windows report, 0.4.1-beta): log what
-  // arrives (never the values) and ask once more if nothing arrived.
+  // Global settings do not come back on every platform: on a Windows report, Studio did not
+  // answer the main service's request within 5 s. Steps while nothing has arrived:
+  //   0 s  request as the main service
+  //   5 s  request again as the main service
+  //  10 s  request with the context of an action (key/actionid set, like a PI request); if no
+  //       action has been added yet, this happens on the first `add`.
+  // Logged as warnings because Ulanzi Studio only keeps warnings and errors; never the values.
   const GLOBAL_SETTINGS_RETRY_MS = 5000;
   let globalSettingsReceived = false;
   let globalSettingsTimer = null;
+  let contextRequestDue = false;
+  let contextRequestSent = false;
+  /** @type {{ context: string, type: string | null } | null} */
+  let firstAction = null;
+
+  function requestGlobalSettingsViaAction() {
+    if (globalSettingsReceived || !contextRequestDue || contextRequestSent || !firstAction) return;
+    contextRequestSent = true;
+    logger.warn(`still no global settings, requesting them via a ${firstAction.type ?? 'unknown'} action`);
+    ud.getGlobalSettings(firstAction.context);
+  }
+
   ud.onConnected(() => {
     logger.info('connected to Ulanzi Studio');
     ud.getGlobalSettings();
@@ -173,6 +190,11 @@ export function createApp({ ud, createSocket, clock = defaultClock, locales, lan
       if (globalSettingsReceived) return;
       logger.warn('no global settings from Ulanzi Studio yet, requesting again');
       ud.getGlobalSettings();
+      globalSettingsTimer = clock.setTimeout(() => {
+        globalSettingsTimer = null;
+        contextRequestDue = true;
+        requestGlobalSettingsViaAction();
+      }, GLOBAL_SETTINGS_RETRY_MS);
     }, GLOBAL_SETTINGS_RETRY_MS);
   });
   ud.onDidReceiveGlobalSettings((message) => {
@@ -180,11 +202,15 @@ export function createApp({ ud, createSocket, clock = defaultClock, locales, lan
     const field = ['settings', 'payload', 'param'].find((name) => message?.[name] && typeof message[name] === 'object') ?? 'none';
     const settings = field === 'none' ? {} : message[field];
     globalSettingsReceived = true;
-    logger.info(`global settings received (field: ${field}, url: ${settings?.haUrl ? 'set' : 'missing'}, token: ${settings?.haToken ? 'set' : 'missing'})`);
+    logger.warn(`global settings received (field: ${field}, url: ${settings?.haUrl ? 'set' : 'missing'}, token: ${settings?.haToken ? 'set' : 'missing'})`);
     app.applyGlobalSettings(settings);
   });
 
   ud.onAdd((message) => {
+    if (!firstAction && message?.context) {
+      firstAction = { context: message.context, type: actionSuffix(message.uuid) };
+      requestGlobalSettingsViaAction();
+    }
     if (registry.has(message.context)) updateSettings(message, message.param);
     else create(message, message.param);
   });

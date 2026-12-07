@@ -78,7 +78,7 @@ test('a failed call shows an alert and logs a warning without entity ids (FR-040
   h.server.failNextCall('service_validation_error', 'nope');
   press(ctx);
   await waitFor(() => h.ud.callsOf('showAlert', ctx).length === 1, { message: 'alert' });
-  const warns = h.ud.callsOf('logMessage').filter((c) => c.args[1] === 'warn');
+  const warns = h.ud.callsOf('logMessage').filter((c) => c.args[1] === 'warn' && !String(c.args[0]).includes('global settings received'));
   assert.equal(warns.length, 1);
   assert.doesNotMatch(warns[0].args[0], /switch\.coffee/);
 });

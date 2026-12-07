@@ -42,6 +42,47 @@ test('global settings are requested once more if none arrive within 5 s', async 
   assert.equal(ud.callsOf('getGlobalSettings').length, 1);
   clock.tick(1);
   assert.equal(ud.callsOf('getGlobalSettings').length, 2);
+  // Without any action, there is no context for the third request.
+  clock.tick(60_000);
+  assert.equal(ud.callsOf('getGlobalSettings').length, 2);
+});
+
+test('after 10 s without global settings, they are requested with the context of an action', async () => {
+  const actionTypes = { toggle: () => ({}) };
+  const { ud, clock } = await setup({ actionTypes });
+  ud.emit('connected', {});
+  const context = ud.emitAction('add', 'toggle', { key: '0_0', param: {} });
+  ud.emitAction('add', 'toggle', { key: '1_0', param: {} });
+  clock.tick(9999);
+  assert.equal(ud.callsOf('getGlobalSettings').length, 2);
+  clock.tick(1);
+  const calls = ud.callsOf('getGlobalSettings');
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].args[0], context);
+  const log = JSON.stringify(ud.callsOf('logMessage').map((c) => c.args));
+  assert.match(log, /requesting them via a toggle action/);
+  clock.tick(60_000);
+  assert.equal(ud.callsOf('getGlobalSettings').length, 3);
+});
+
+test('the action-context request waits for the first add when no action exists after 10 s', async () => {
+  const actionTypes = { toggle: () => ({}) };
+  const { ud, clock } = await setup({ actionTypes });
+  ud.emit('connected', {});
+  clock.tick(10_000);
+  assert.equal(ud.callsOf('getGlobalSettings').length, 2);
+  const context = ud.emitAction('add', 'toggle', { key: '0_0', param: {} });
+  assert.equal(ud.callsOf('getGlobalSettings').length, 3);
+  assert.equal(ud.lastCall('getGlobalSettings').args[0], context);
+});
+
+test('no action-context request once global settings arrived after the retry', async () => {
+  const actionTypes = { toggle: () => ({}) };
+  const { ud, clock } = await setup({ actionTypes });
+  ud.emit('connected', {});
+  ud.emitAction('add', 'toggle', { key: '0_0', param: {} });
+  clock.tick(5000);
+  ud.emit('didReceiveGlobalSettings', { settings: { haUrl: 'http://127.0.0.1:1', haToken: 't' } });
   clock.tick(60_000);
   assert.equal(ud.callsOf('getGlobalSettings').length, 2);
 });
@@ -55,6 +96,9 @@ test('no second request when global settings arrive in time; the log never shows
   const log = JSON.stringify(ud.callsOf('logMessage').map((c) => c.args));
   assert.match(log, /global settings received \(field: settings, url: set, token: set\)/);
   assert.doesNotMatch(log, /secret-token-123|127\.0\.0\.1:1/);
+  // Warning level: Ulanzi Studio drops info lines from its log file.
+  const received = ud.callsOf('logMessage').find((c) => String(c.args[0]).includes('global settings received'));
+  assert.equal(received.args[1], 'warn');
 });
 
 for (const field of ['payload', 'param']) {
