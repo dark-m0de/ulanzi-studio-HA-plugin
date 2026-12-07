@@ -64,6 +64,27 @@ export class FakeUD extends EventEmitter {
     this.uuid = uuid;
   }
 
+  /**
+   * Simulates how Ulanzi Studio stores global settings: setGlobalSettings with a context stores
+   * them, getGlobalSettings with a context answers with didReceiveGlobalSettings (field
+   * `settings`). Requests without a context are ignored, as Studio on Windows does. Off unless
+   * a test calls this.
+   */
+  simulateGlobalSettingsStore(initial = null) {
+    let stored = initial;
+    const record = (name) => (...args) => this.calls.push({ method: name, args });
+    const recordSet = record('setGlobalSettings');
+    const recordGet = record('getGlobalSettings');
+    this.setGlobalSettings = (settings, context) => {
+      recordSet(settings, context);
+      if (context) stored = { ...settings };
+    };
+    this.getGlobalSettings = (context) => {
+      recordGet(context);
+      if (context && stored) queueMicrotask(() => this.emit('didReceiveGlobalSettings', { cmd: 'didReceiveGlobalSettings', settings: { ...stored } }));
+    };
+  }
+
   encodeContext(jsn) {
     return `${jsn.uuid}___${jsn.key}___${jsn.actionid}`;
   }

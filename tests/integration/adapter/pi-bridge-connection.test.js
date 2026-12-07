@@ -43,13 +43,58 @@ test('connection.test does not disturb the main connection', async () => {
   assert.equal(h.app.client.status, 'connected');
 });
 
-test('connection.save stores credentials via setGlobalSettings and connects', async () => {
+test('connection.save stores credentials with and without the PI context, reads them back and connects', async () => {
   h = await createHarness({ connect: false });
-  const reply = await h.piRequest('connection.save', { haUrl: `${h.server.url}/`, haToken: TOKEN });
-  // haUrl lets the PI store the credentials itself as well (Windows workaround); never the token.
-  assert.deepEqual(reply.payload, { saved: true, haUrl: h.server.url });
-  assert.deepEqual(h.ud.lastCall('setGlobalSettings').args[0], { haUrl: h.server.url, haToken: TOKEN });
+  const context = h.ud.contextFor('toggle', '2_0');
+  const reply = await h.piRequest('connection.save', { haUrl: `${h.server.url}/`, haToken: TOKEN }, { context });
+  assert.deepEqual(reply.payload, { saved: true, confirmed: true });
+  const saves = h.ud.callsOf('setGlobalSettings').map((c) => c.args);
+  assert.deepEqual(saves, [
+    [{ haUrl: h.server.url, haToken: TOKEN }, undefined],
+    [{ haUrl: h.server.url, haToken: TOKEN }, context],
+  ]);
+  // The read-back uses the PI context too.
+  assert.equal(h.ud.lastCall('getGlobalSettings').args[0], context);
   await waitFor(() => h.app.client.status === 'connected', { message: 'connected after save' });
+});
+
+test('connection.save reports confirmed: false if Studio does not return the saved connection', async () => {
+  h = await createHarness({ connect: false });
+  h.ud.getGlobalSettings = (...args) => h.ud.calls.push({ method: 'getGlobalSettings', args });
+  const pending = h.piRequest('connection.save', { haUrl: h.server.url, haToken: TOKEN });
+  await waitFor(() => h.ud.callsOf('getGlobalSettings').length === 1, { message: 'read-back requested' });
+  h.clock.tick(1999);
+  h.clock.tick(1);
+  const reply = await pending;
+  assert.deepEqual(reply.payload, { saved: true, confirmed: false });
+  const log = JSON.stringify(h.ud.callsOf('logMessage').map((c) => c.args));
+  assert.match(log, /did not confirm saving/);
+  // The connection is still applied for this session.
+  await waitFor(() => h.app.client.status === 'connected', { message: 'connected anyway' });
+});
+
+test('connection.save is not confirmed by settings that differ from the saved ones', async () => {
+  h = await createHarness({ connect: false });
+  h.ud.getGlobalSettings = (...args) => {
+    h.ud.calls.push({ method: 'getGlobalSettings', args });
+    queueMicrotask(() => h.ud.emit('didReceiveGlobalSettings', { settings: { haUrl: 'http://old.local:8123', haToken: 'old' } }));
+  };
+  const pending = h.piRequest('connection.save', { haUrl: h.server.url, haToken: TOKEN });
+  await waitFor(() => h.ud.callsOf('getGlobalSettings').length === 1, { message: 'read-back requested' });
+  await new Promise((r) => setTimeout(r, 10));
+  h.clock.tick(2000);
+  assert.equal((await pending).payload.confirmed, false);
+});
+
+test('connection.status reports "connecting" while the connection is loading and requests it with the PI context', async () => {
+  h = await createHarness({ connect: false });
+  h.ud.emit('connected', {});
+  const context = h.ud.contextFor('toggle', '3_0');
+  const reply = await h.piRequest('connection.status', {}, { context });
+  assert.equal(reply.payload.status, 'connecting');
+  assert.equal(h.ud.lastCall('getGlobalSettings').args[0], context);
+  h.clock.tick(15_000);
+  assert.equal((await h.piRequest('connection.status', {}, { context })).payload.status, 'unconfigured');
 });
 
 test('connection.save with haToken null keeps the stored token; without any token it fails', async () => {

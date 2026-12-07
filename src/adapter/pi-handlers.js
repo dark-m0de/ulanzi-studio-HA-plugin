@@ -6,7 +6,10 @@ import { supportedAttributes, editAttributeFor } from '../domain/attributes/inde
 import { supportedPressActions } from '../domain/dial-press.js';
 import { resolveKeyIcon } from '../domain/icons/resolve.js';
 
-const tokenOrNull = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+/** How long a save waits for Studio to return the saved connection. */
+const SAVE_CONFIRM_MS = 2000;
+
+const tokenOrNull =(value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
 /** @param {any} app */
 export function registerPiHandlers(app) {
@@ -14,14 +17,19 @@ export function registerPiHandlers(app) {
 
   // The token is never part of any reply (Principle V).
   const statusPayload = () => ({
-    status: client.status,
+    // "connecting" while the connection is still being loaded from Studio (not "unconfigured").
+    status: app.connectionStatus ?? client.status,
     hasToken: Boolean(app.globalSettings.haToken),
     haUrl: app.globalSettings.haUrl ?? '',
     // Feature 003: false makes the degraded icon mode visible in the PI (Principle IV).
     iconsAvailable: app.iconData.available,
   });
 
-  piBridge.register('connection.status', () => statusPayload());
+  piBridge.register('connection.status', (_payload, { context }) => {
+    // An open PI is another chance to load the connection if Studio has not delivered it yet.
+    app.requestGlobalSettings?.(context);
+    return statusPayload();
+  });
 
   piBridge.register('connection.test', async ({ haUrl, haToken }) => {
     const token = tokenOrNull(haToken) ?? tokenOrNull(app.globalSettings.haToken);
@@ -32,17 +40,24 @@ export function registerPiHandlers(app) {
     return { ok: true, entityCount: result.entityCount, haVersion: result.haVersion };
   });
 
-  piBridge.register('connection.save', ({ haUrl, haToken }) => {
+  piBridge.register('connection.save', async ({ haUrl, haToken }, { context }) => {
     const url = normalizeBaseUrl(haUrl);
     if (!url) throw new PiError('error.invalidUrl');
     const token = tokenOrNull(haToken) ?? tokenOrNull(app.globalSettings.haToken);
     if (!token) throw new PiError('error.auth');
     const settings = { haUrl: url, haToken: token };
+    // Ulanzi Studio on Windows ignores global-settings messages without key/actionid, so the
+    // save carries the requesting PI's context. The plain save stays until macOS is verified
+    // with the context save alone.
     app.ud.setGlobalSettings(settings);
+    app.ud.setGlobalSettings(settings, context);
     app.applyGlobalSettings(settings);
-    // haUrl (normalised, never the token): the PI stores the credentials itself as well, because
-    // Ulanzi Studio on Windows may not keep global settings sent by the main service.
-    return { saved: true, haUrl: url };
+    // Read the connection back: "confirmed" only if Studio returns exactly what was saved.
+    const readBack = app.waitForGlobalSettings((s) => s?.haUrl === url && s?.haToken === token, SAVE_CONFIRM_MS);
+    app.ud.getGlobalSettings(context);
+    const confirmed = await readBack;
+    if (!confirmed) app.logger.warn('Ulanzi Studio did not confirm saving the connection');
+    return { saved: true, confirmed };
   });
 
   piBridge.register('entities.list', ({ domains, query, limit, controllable } = {}) => {
